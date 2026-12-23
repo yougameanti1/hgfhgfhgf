@@ -1,0 +1,118 @@
+name: Build KotoPushkaVM JDK 23 (Windows x64)
+
+on:
+  workflow_dispatch:
+    inputs:
+      source_url:
+        description: 'Optional URL to kotopushkavm-main.zip (leave empty if sources are in this repo)'
+        required: false
+        default: ''
+
+env:
+  MSYS2_PATH_TYPE: minimal
+  CHERE_INVOKING: 1
+
+jobs:
+  build-win64:
+    runs-on: windows-2022
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Download source_url if provided
+        if: ${{ inputs.source_url != '' }}
+        shell: pwsh
+        run: |
+          Invoke-WebRequest -Uri "${{ inputs.source_url }}" -OutFile "kotopushkavm-main.zip"
+
+      - name: Setup MSYS2 (official OpenJDK config)
+        uses: msys2/setup-msys2@v2.22.0
+        with:
+          install: 'autoconf tar unzip zip make'
+          path-type: minimal
+          location: ${{ runner.tool_cache }}/msys2
+
+      - name: Prepend MSYS2 usr/bin to PATH
+        shell: pwsh
+        run: |
+          echo "$env:RUNNER_TOOL_CACHE/msys2/msys64/usr/bin" >> $env:GITHUB_PATH
+
+      - name: Setup Boot JDK 22
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '22'
+
+      - name: Locate OpenJDK sources
+        id: locate
+        shell: pwsh
+        run: |
+          Write-Host "Workspace: $env:GITHUB_WORKSPACE"
+          Get-ChildItem -Force | Format-Table Name, Mode, Length -AutoSize
+          $cfg = Get-ChildItem -Path . -Filter "configure" -File -Recurse -Depth 3 -ErrorAction SilentlyContinue | Select-Object -First 1
+          if (-not $cfg) {
+            $zip = Get-ChildItem -Path . -Filter "*kotopushka*.zip" -File -Depth 2 -ErrorAction SilentlyContinue | Select-Object -First 1
+            if ($zip) {
+              Write-Host "Extracting $($zip.FullName)..."
+              Expand-Archive -LiteralPath $zip.FullName -DestinationPath . -Force
+              $cfg = Get-ChildItem -Path . -Filter "configure" -File -Recurse -Depth 3 -ErrorAction SilentlyContinue | Select-Object -First 1
+            }
+          }
+          if (-not $cfg) {
+            Write-Error "File 'configure' NOT found in this repository! You must push the kotopushkavm-main sources into this repository (or pass source_url when clicking Run workflow)."
+            exit 1
+          }
+          $srcDir = $cfg.DirectoryName
+          Write-Host "Found OpenJDK source dir: $srcDir"
+          echo "src_dir=$srcDir" >> $env:GITHUB_OUTPUT
+
+      - name: Configure OpenJDK 23 (Windows x64 Release)
+        env:
+          PATH: ''
+        shell: env /usr/bin/bash --login -eo pipefail {0}
+        run: |
+          SRC_UNIX="$(cygpath -u '${{ steps.locate.outputs.src_dir }}')"
+          BOOT_UNIX="$(cygpath -u "$JAVA_HOME")"
+          echo "SRC_UNIX=$SRC_UNIX"
+          echo "BOOT_UNIX=$BOOT_UNIX"
+          cd "$SRC_UNIX"
+          chmod +x configure
+          bash configure \
+            --with-conf-name=windows-x64 \
+            --with-debug-level=release \
+            --with-jvm-variants=server \
+            --with-boot-jdk="$BOOT_UNIX" \
+            --with-jmod-compress=zip-1 \
+            --disable-warnings-as-errors || (
+              echo "=== config.log ==="
+              cat config.log || true
+              exit 1
+            )
+
+      - name: Build OpenJDK 23 images
+        env:
+          PATH: ''
+        shell: env /usr/bin/bash --login -eo pipefail {0}
+        run: |
+          SRC_UNIX="$(cygpath -u '${{ steps.locate.outputs.src_dir }}')"
+          cd "$SRC_UNIX"
+          make CONF_NAME=windows-x64 LOG=info images JOBS="$(nproc)"
+
+      - name: Package Windows x64 JDK
+        shell: pwsh
+        run: |
+          $img = Join-Path "${{ steps.locate.outputs.src_dir }}" "build\windows-x64\images\jdk"
+          if (-not (Test-Path $img)) {
+            $found = Get-ChildItem -Path "${{ steps.locate.outputs.src_dir }}\build" -Directory -Filter "jdk" -Recurse | Select-Object -First 1
+            if ($found) { $img = $found.FullName }
+          }
+          if (-not (Test-Path $img)) { throw "Built JDK image not found under build/!" }
+          Write-Host "Packaging $img..."
+          Compress-Archive -Path "$img\*" -DestinationPath "kotopushkavm-jdk23-win64.zip" -Force
+
+      - name: Upload kotopushkavm-jdk23-win64.zip
+        uses: actions/upload-artifact@v4
+        with:
+          name: kotopushkavm-jdk23-win64
+          path: kotopushkavm-jdk23-win64.zip
+          retention-days: 30
