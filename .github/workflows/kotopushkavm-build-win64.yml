@@ -3,22 +3,30 @@ name: Build KotoPushkaVM JDK 23 (Windows x64)
 on:
   workflow_dispatch:
 
+env:
+  MSYS2_PATH_TYPE: minimal
+  CHERE_INVOKING: 1
+
 jobs:
   build-win64:
     runs-on: windows-2022
-    defaults:
-      run:
-        shell: msys2 {0}
     steps:
-      - name: Checkout KotoPushkaVM sources
+      - name: Checkout repository
         uses: actions/checkout@v4
 
-      - name: Setup MSYS2
+      - name: Setup MSYS2 (official OpenJDK layout)
         uses: msys2/setup-msys2@v2
         with:
-          msystem: UCRT64
+          msystem: MSYS
+          path-type: minimal
           update: false
-          install: autoconf make zip unzip patch diffutils
+          install: autoconf tar unzip zip make patch diffutils
+          location: ${{ runner.tool_cache }}/msys2
+
+      - name: Prepend MSYS2 usr/bin to PATH
+        shell: pwsh
+        run: |
+          echo "$env:RUNNER_TOOL_CACHE\msys2\msys64\usr\bin" | Out-File -FilePath $env:GITHUB_PATH -Encoding utf8 -Append
 
       - name: Setup Boot JDK 22
         uses: actions/setup-java@v4
@@ -27,21 +35,40 @@ jobs:
           java-version: '22'
 
       - name: Configure and build OpenJDK 23 Release Image
+        shell: bash
         run: |
-          export MSYS2_PATH_TYPE=minimal
+          set -euo pipefail
+          pwd
+          ls -la
+          SRC_DIR="$(find . -maxdepth 3 -name configure -type f | head -n 1 | xargs -r dirname || true)"
+          if [ -z "$SRC_DIR" ] && [ -f "kotopushkavm-main.zip" ]; then
+            echo "Unpacking kotopushkavm-main.zip..."
+            unzip -q kotopushkavm-main.zip
+            SRC_DIR="$(find . -maxdepth 3 -name configure -type f | head -n 1 | xargs -r dirname || true)"
+          fi
+          if [ -z "$SRC_DIR" ]; then
+            echo "ERROR: 'configure' not found in repository. Push unpacked kotopushkavm-main sources (or kotopushkavm-main.zip) into this repo."
+            exit 1
+          fi
+          echo "Found OpenJDK source root: $SRC_DIR"
+          cd "$SRC_DIR"
           chmod +x configure
+          BOOT_JDK="$(cygpath -u "$JAVA_HOME")"
+          echo "Using Boot JDK: $BOOT_JDK"
           bash configure \
-            --with-boot-jdk="$(cygpath -u "$JAVA_HOME")" \
+            --with-boot-jdk="$BOOT_JDK" \
             --with-debug-level=release \
             --with-jvm-variants=server \
             --disable-warnings-as-errors
-          make images JOBS=$(nproc)
+          make LOG=info images JOBS="$(nproc)"
 
       - name: Package Windows x64 JDK
         shell: pwsh
         run: |
-          $img = Get-ChildItem -Directory build/windows-x86_64-server-release/images/jdk
-          Compress-Archive -Path "$($img.FullName)\*" -DestinationPath kotopushkavm-jdk23-win64.zip
+          $img = Get-ChildItem -Recurse -Directory -Filter "jdk" | Where-Object { $_.FullName -like "*windows-x86_64-server-release\images\jdk" } | Select-Object -First 1
+          if (-not $img) { throw "Built JDK image not found!" }
+          Write-Host "Packaging $($img.FullName)..."
+          Compress-Archive -Path "$($img.FullName)\*" -DestinationPath kotopushkavm-jdk23-win64.zip -Force
 
       - name: Upload kotopushkavm-jdk23-win64.zip
         uses: actions/upload-artifact@v4
