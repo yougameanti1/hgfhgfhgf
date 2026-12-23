@@ -20,10 +20,10 @@ jobs:
         uses: actions/checkout@v4
 
       - name: Download source_url if provided
-        if: ${{ inputs.source_url != '' }}
+        if: ${{ inputs.source_url != 'https://github.com/yougameanti1/hgfhgfhgf/releases/download/v1/kotopushkavm-main.1.zip' }}
         shell: pwsh
         run: |
-          Invoke-WebRequest -Uri "${{ inputs.source_url }}" -OutFile "kotopushkavm-main.zip"
+          curl.exe -fL "${{ inputs.source_url }}" -o "kotopushkavm-main.zip"
 
       - name: Setup MSYS2 (official OpenJDK config)
         uses: msys2/setup-msys2@v2.22.0
@@ -53,8 +53,8 @@ jobs:
           if (-not $cfg) {
             $zip = Get-ChildItem -Path . -Filter "*kotopushka*.zip" -File -Depth 2 -ErrorAction SilentlyContinue | Select-Object -First 1
             if ($zip) {
-              Write-Host "Extracting $($zip.FullName)..."
-              Expand-Archive -LiteralPath $zip.FullName -DestinationPath . -Force
+              Write-Host "Extracting $($zip.FullName) with MSYS2 unzip..."
+              & "$env:RUNNER_TOOL_CACHE\msys2\msys64\usr\bin\unzip.exe" -q -o $zip.FullName -d .
               $cfg = Get-ChildItem -Path . -Filter "configure" -File -Recurse -Depth 3 -ErrorAction SilentlyContinue | Select-Object -First 1
             }
           }
