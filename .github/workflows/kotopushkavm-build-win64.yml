@@ -76,6 +76,21 @@ jobs:
           Write-Host "Found OpenJDK source dir: $srcDir"
           echo "src_dir=$srcDir" >> $env:GITHUB_OUTPUT
 
+      - name: Patch missing KVM_CONSTANT and SIGNATURE_JVM_VOID in classfile_constants.h.template
+        shell: pwsh
+        run: |
+          $hdr = Join-Path "${{ steps.locate.outputs.src_dir }}" "src\java.base\share\native\include\classfile_constants.h.template"
+          $txt = Get-Content -Raw -Path $hdr
+          if ($txt -notmatch "KVM_CONSTANT_Utf8") {
+            $kvmBlock = "JVM_CONSTANT_ExternalMax = 20,`n    KVM_CONSTANT_Utf8 = 21,`n    KVM_CONSTANT_Integer = 22,`n    KVM_CONSTANT_Float = 23,`n    KVM_CONSTANT_Long = 24,`n    KVM_CONSTANT_Double = 25,`n    KVM_CONSTANT_Class = 26,`n    KVM_CONSTANT_String = 27,`n    KVM_CONSTANT_Fieldref = 28,`n    KVM_CONSTANT_Methodref = 29,`n    KVM_CONSTANT_InterfaceMethodref = 30,`n    KVM_CONSTANT_NameAndType = 31,`n    KVM_CONSTANT_MethodHandle = 32,`n    KVM_CONSTANT_MethodType = 33,`n    KVM_CONSTANT_Dynamic = 34,`n    KVM_CONSTANT_InvokeDynamic = 35"
+            $txt = $txt -replace "JVM_CONSTANT_ExternalMax\s*=\s*20", $kvmBlock
+          }
+          if ($txt -notmatch "SIGNATURE_JVM_VOID") {
+            $txt = $txt -replace "JVM_SIGNATURE_BOOLEAN\s*=\s*'Z'", "JVM_SIGNATURE_BOOLEAN = 'Z',`n    SIGNATURE_JVM_VOID = 'W'"
+          }
+          Set-Content -Path $hdr -Value $txt -NoNewline
+          Write-Host "Patched $hdr successfully."
+
       - name: Configure OpenJDK 23 (Windows x64 Release)
         env:
           PATH: ''
