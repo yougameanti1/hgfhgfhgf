@@ -19,11 +19,21 @@ jobs:
       - name: Checkout repository
         uses: actions/checkout@v4
 
-      - name: Download source_url if provided
-        if: ${{ inputs.source_url != 'https://github.com/yougameanti1/hgfhgfhgf/releases/download/v1/kotopushkavm-main.1.zip' }}
+      - name: Download sources from source_url or latest GitHub Release
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         shell: pwsh
         run: |
-          curl.exe -fL "${{ inputs.source_url }}" -o "kotopushkavm-main.zip"
+          if ("${{ inputs.source_url }}" -ne "") {
+            Write-Host "Downloading from source_url..."
+            curl.exe -fL "${{ inputs.source_url }}" -o "kotopushkavm-main.zip"
+          } elseif (-not (Test-Path "configure")) {
+            Write-Host "No configure in repo root; checking latest GitHub Release for *.zip..."
+            gh release download --pattern "*.zip" --clobber 2>$null
+            if ($LASTEXITCODE -ne 0) {
+              Write-Host "No release zip found (exit $LASTEXITCODE)."
+            }
+          }
 
       - name: Setup MSYS2 (official OpenJDK config)
         uses: msys2/setup-msys2@v2.22.0
