@@ -91,6 +91,16 @@ jobs:
           Set-Content -Path $hdr -Value $txt -NoNewline
           Write-Host "Patched $hdr successfully."
 
+          $jni = Join-Path "${{ steps.locate.outputs.src_dir }}" "src\hotspot\share\prims\jni.cpp"
+          $jtxt = Get-Content -Raw -Path $jni
+          $jtxt = $jtxt -replace "(?m)^(\s*main_vm\.cpuid\s*=.*)$", '// $1'
+          if ($jtxt -match "struct CumstomJNIEnv cumstom_Nativka56Interface" -and $jtxt -notmatch "#if 0 // CumstomJNIEnv") {
+            $jtxt = $jtxt -replace "struct CumstomJNIEnv cumstom_Nativka56Interface", "#if 0 // CumstomJNIEnv`nstruct CumstomJNIEnv cumstom_Nativka56Interface"
+            $jtxt = $jtxt -replace "(extern ""C"" JNIEXPORT CumstomJNIEnv\* JWM_antiKekoff\(\) \{\s*return &cumstom_Nativka56Interface;\s*\})", "`$1`n#endif"
+          }
+          Set-Content -Path $jni -Value $jtxt -NoNewline
+          Write-Host "Patched $jni successfully."
+
       - name: Configure OpenJDK 23 (Windows x64 Release)
         env:
           PATH: ''
